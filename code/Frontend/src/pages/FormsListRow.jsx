@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { downloadScriptPdf, getScriptPdfUrl } from "../utils/pdf";
-import { formatTitleWithDobAge } from "../utils/patientAge";
+import { downloadScriptPdf, previewScriptPdf } from "../pdf/script";
+import ScriptPdfMenu from "../components/ScriptPdfMenu";
+import { formatTitleWithAge } from "../utils/patientAge";
 
 // handles pick first text
 const pickFirstText = (...values) => {
@@ -24,7 +25,7 @@ const getCurrentVersionEntry = (item) => {
 };
 
 // handles forms list row
-const FormsListRow = ({ item, onArtifacts, onPropose, onDelete, onSendBackToRequests, onClone }) => {
+const FormsListRow = ({ item, onArtifacts, onPropose, onDelete, onSendBackToRequests, onClone, onExport }) => {
   const location = useLocation();
   const [manageOpen, setManageOpen] = useState(false);
   const manageMenuRef = useRef(null);
@@ -41,13 +42,7 @@ const FormsListRow = ({ item, onArtifacts, onPropose, onDelete, onSendBackToRequ
     item?.admin?.reson_for_visit,
     item?.admin?.reason_for_visit
   ) || "Untitled";
-  const dob =
-    currentFields?.patient?.date_of_birth
-    || currentFields?.patient?.dob
-    || item?.patient?.date_of_birth
-    || item?.patient?.dob
-    || "";
-  const displayTitle = formatTitleWithDobAge(title, dob) || "Untitled";
+  const displayTitle = formatTitleWithAge(title, currentFields?.patient || item?.patient) || "Untitled";
   const patient = pickFirstText(
     currentFields?.patient?.name,
     typeof item?.patient === "string" ? item.patient : item?.patient?.name,
@@ -62,21 +57,16 @@ const FormsListRow = ({ item, onArtifacts, onPropose, onDelete, onSendBackToRequ
   const meta = [patient, department, createdAt].filter(Boolean).join(" | ");
 
   // handles handle download
-  const handleDownload = () => {
-    try {
-      downloadScriptPdf(item, currentVersion || undefined);
-    } catch {
-     
-    }
+  const handleDownload = (audience) => {
+    downloadScriptPdf(item, currentVersion || undefined, audience).catch((err) => {
+      console.warn("Failed to download script PDF", err);
+    });
   };
   // handles handle preview
-  const handlePreview = () => {
-    try {
-      const url = getScriptPdfUrl(item, currentVersion || undefined);
-      window.open(url, "_blank", "noopener");
-    } catch {
-    
-    }
+  const handlePreview = (audience) => {
+    previewScriptPdf(item, currentVersion || undefined, audience).catch((err) => {
+      console.warn("Failed to preview script PDF", err);
+    });
   };
 
   useEffect(() => {
@@ -102,9 +92,10 @@ const FormsListRow = ({ item, onArtifacts, onPropose, onDelete, onSendBackToRequ
         </div>
         <div className="list-row__buttons flex flex-wrap gap-2 md:justify-end">
           <Link to={`/forms/${encodeURIComponent(item.id)}`} state={{ from }}>View</Link>
-          <button onClick={handlePreview}>Preview</button>
-          <button onClick={handleDownload}>Download</button>
+          <ScriptPdfMenu label="Preview" onSelect={handlePreview} />
+          <ScriptPdfMenu label="Download" onSelect={handleDownload} />
           {onClone ? <button onClick={() => onClone(item)}>Clone</button> : null}
+          {onExport ? <button onClick={() => onExport(item)}>Export</button> : null}
           {onDelete || onSendBackToRequests ? (
             <div className="relative" ref={manageMenuRef}>
               <button

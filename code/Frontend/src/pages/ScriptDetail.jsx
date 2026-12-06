@@ -3,7 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../store";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toast";
-import { downloadScriptPdf, downloadResourcePdf, downloadMedicationCardPdf, downloadLabDataCardPdf, getScriptPdfUrl } from "../utils/pdf";
+import { useSession } from "../auth/session";
+import { downloadResourcePdf, downloadMedicationCardPdf, downloadLabDataCardPdf } from "../utils/pdf";
+import { downloadScriptPdf, previewScriptPdf } from "../pdf/script";
+import ScriptPdfMenu from "../components/ScriptPdfMenu";
 import {
   collapseDoorNoteArtifacts,
   getArtifactBadge,
@@ -13,6 +16,7 @@ import {
   isLabDataCardName,
 } from "../utils/artifacts";
 import { buildScriptFromForm } from "../utils/scriptFormat";
+import { formatPatientDobForPrint } from "../utils/patientAge";
 import { normalizeScript, mapVersionHistory } from "../utils/normalize";
 
 const initialForm = {
@@ -36,7 +40,8 @@ const initialForm = {
   },
   patient: {
     name: "",
-    date_of_birth: "",
+    age: null,
+    birthday: "",
     visit_reason: "",
     context: "",
     task: "",
@@ -320,7 +325,6 @@ const fieldSections = [
     title: "Patient",
     fields: [
       { label: "Name", path: ["patient", "name"] },
-      { label: "Date of Birth", path: ["patient", "date_of_birth"] },
       { label: "Diagnosis", path: ["patient", "visit_reason"] },
       { label: "Context", path: ["patient", "context"] },
       { label: "Task", path: ["patient", "task"] },
@@ -497,11 +501,8 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
   const { getById, getRequestById, requestsLoaded, updateRequest, refreshRequests } = store;
   const toast = useToast();
   // handles is admin
-  const isAdmin = (() => {
-    if (typeof window === "undefined") return false;
-    const role = (localStorage.getItem("role") || "").trim().toLowerCase();
-    return role === "admin" || role === "";
-  })();
+  const session = useSession();
+  const isAdmin = session?.role === "admin";
   const useMock = import.meta.env.VITE_USE_MOCK === "true";
   const item = requestInlineOnly ? null : (getById ? getById(id) : null);
   const requestFallback = (!item && getRequestById ? getRequestById(id) : null) || requestFromState || null;
@@ -644,7 +645,7 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
     return (
       <section className="w-full p-4 text-center">
         <div className="text-gray-600">
-          Admin access required. <Link className="text-[#981e32] font-semibold hover:underline" to="/dashboard">Back</Link>
+          Admin access required. <Link className="text-[#981e32] font-semibold underline hover:no-underline" to="/dashboard">Back</Link>
         </div>
       </section>
     );
@@ -654,7 +655,7 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
     return (
       <section className="w-full p-4 text-center">
         <div className="text-gray-600">
-          Not found. <Link className="text-[#981e32] font-semibold hover:underline" to={requestInlineOnly ? "/requests" : "/forms-search"}>Back</Link>
+          Not found. <Link className="text-[#981e32] font-semibold underline hover:no-underline" to={requestInlineOnly ? "/requests" : "/forms-search"}>Back</Link>
         </div>
       </section>
     );
@@ -690,7 +691,7 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
     try {
       const payload = buildScriptFromForm(nextForm);
       const changeNote = overrideNote || versionNotes || "Updated";
-      const createdBy = (typeof window !== "undefined" && localStorage.getItem("user")) || "admin";
+      const createdBy = session?.email || "admin";
       const normalizedPayload = normalizeScript(payload);
       const newVersionId = nextVersionLabel();
       const newVersionEntry = { version: newVersionId, notes: changeNote, fields: normalizedPayload };
@@ -840,30 +841,18 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
     }
   };
 
-  // handles print script pdf
-  const printScriptPdf = () => {
-    const pdfUrl = getScriptPdfUrl(activeItem, current);
-    const printWindow = window.open(pdfUrl, "_blank");
-    if (!printWindow) {
-      toast.show("Pop-up blocked. Please allow pop-ups to print.", { type: "error" });
-      return;
-    }
+  // handles preview script pdf
+  const handlePreviewPdf = (audience) => {
+    previewScriptPdf(activeItem, current, audience).catch((err) => {
+      toast.show(err?.message || "Failed to generate PDF.", { type: "error" });
+    });
+  };
 
-    // handles trigger print
-    const triggerPrint = () => {
-      try {
-        printWindow.focus();
-        printWindow.print();
-      } catch {
-        // Some browsers block immediate print on PDF tabs; user can print manually.
-      }
-    };
-
-    if (printWindow.document?.readyState === "complete") {
-      setTimeout(triggerPrint, 150);
-    } else {
-      printWindow.onload = () => setTimeout(triggerPrint, 150);
-    }
+  // handles download script pdf
+  const handleDownloadPdf = (audience) => {
+    downloadScriptPdf(activeItem, current, audience).catch((err) => {
+      toast.show(err?.message || "Failed to generate PDF.", { type: "error" });
+    });
   };
 
   // handles open artifact
@@ -1338,7 +1327,8 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
             <div className="font-semibold text-gray-900">Patient Snapshot</div>
             <ul className="text-sm text-gray-700 space-y-1">
               <li><span className="font-semibold">Patient:</span> {renderEditableValue({ path: ["patient", "name"], label: "Patient Name", displayValue: data?.patient?.name || empty })}</li>
-              <li><span className="font-semibold">Date of Birth:</span> {renderEditableValue({ path: ["patient", "date_of_birth"], label: "Date of Birth", displayValue: data?.patient?.date_of_birth || empty })}</li>
+              {/* Read-only: age and birthday are set only on the script form. */}
+              <li><span className="font-semibold">Date of Birth:</span> {formatPatientDobForPrint(data?.patient) || empty}</li>
               <li><span className="font-semibold">Diagnosis:</span> {renderEditableValue({ path: ["patient", "visit_reason"], label: "Patient Diagnosis", displayValue: data?.patient?.visit_reason || data?.admin?.reson_for_visit || empty })}</li>
               <li><span className="font-semibold">Context:</span> {renderEditableValue({ path: ["patient", "context"], label: "Patient Context", displayValue: data?.patient?.context || empty })}</li>
               <li><span className="font-semibold">Task:</span> {renderEditableValue({ path: ["patient", "task"], label: "Patient Task", displayValue: data?.patient?.task || empty })}</li>
@@ -1627,8 +1617,8 @@ const ScriptDetail = ({ requestInlineOnly = false }) => {
           </button>
         ) : null}
         <button className="rounded border px-3 py-1 hover:bg-gray-50" onClick={() => setArtifactsOpen(true)}>Resources</button>
-        <button className="rounded border px-3 py-1 hover:bg-gray-50" onClick={printScriptPdf}>Print</button>
-        <button className="rounded border px-3 py-1 hover:bg-gray-50" onClick={() => downloadScriptPdf(activeItem, current)}>Download PDF</button>
+        <ScriptPdfMenu label="Preview PDF" className="rounded border px-3 py-1 group-hover:bg-gray-50" onSelect={handlePreviewPdf} />
+        <ScriptPdfMenu label="Download PDF" className="rounded border px-3 py-1 group-hover:bg-gray-50" onSelect={handleDownloadPdf} />
       </div>
     </div>
   );

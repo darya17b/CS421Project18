@@ -3,24 +3,28 @@ package handler
 import (
 	"VCCwebsite/internal/auth"
 	"encoding/json"
+	"errors"
+	"log"
+	"math"
 	"net/http"
-	"time"
-
-	"golang.org/x/crypto/bcrypt"
+	"strconv"
 )
 
-func Login(authMiddleware *auth.AuthMiddleware, jwtSecret string) http.HandlerFunc {
+// Login checks a password and issues a token. Each handler it returns has its
+// own failed-attempt limiter, so repeated wrong passwords for an email lock it
+// out for a while.
+func Login(authMiddleware *auth.AuthMiddleware) http.HandlerFunc {
+	return LoginWithLimiter(authMiddleware, auth.NewLoginLimiter())
+}
+
+func LoginWithLimiter(authMiddleware *auth.AuthMiddleware, limiter *auth.LoginLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if authMiddleware == nil {
-			http.Error(w, "auth not configured", http.StatusNotImplemented)
-			return
-		}
 		var req struct {
-			Username string `json:"username"`
+			Email    string `json:"email"`
 			Password string `json:"password"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -28,23 +32,31 @@ func Login(authMiddleware *auth.AuthMiddleware, jwtSecret string) http.HandlerFu
 			return
 		}
 
-		id, hash, role, err := auth.GetUserByUsername(req.Username)
-		if err != nil {
-			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		// A locked email isn't checked at all, even with the right password, and
+		// is treated the same whether or not the account exists.
+		email := auth.NormalizeEmail(req.Email)
+		if ok, wait := limiter.Allow(email); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			http.Error(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
 			return
 		}
 
-		if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
-			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		userID, role, err := auth.Authenticate(req.Email, req.Password)
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			limiter.Failure(email)
+			http.Error(w, auth.ErrInvalidCredentials.Error(), http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			log.Printf("login: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 
-		claims := &auth.Claims{
-			Subject: req.Username,
-			Custom:  map[string]interface{}{"id": id},
-		}
-		token, err := auth.GenerateToken(jwtSecret, claims, role, 24*time.Hour)
+		limiter.Success(email)
+		token, err := authMiddleware.IssueToken(userID, role)
 		if err != nil {
+			log.Printf("issue token: %v", err)
 			http.Error(w, "could not generate token", http.StatusInternalServerError)
 			return
 		}

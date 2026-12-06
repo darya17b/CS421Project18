@@ -32,8 +32,11 @@ body {
   min-height: 100vh;
 }
 
-a {
-  text-decoration: none;
+/* In the base layer so Tailwind utilities (e.g. `underline`) can override it. */
+@layer base {
+  a {
+    text-decoration: none;
+  }
 }
 
 button {
@@ -126,7 +129,8 @@ button {
 }
 
 .list-row__buttons button:hover,
-.list-row__buttons a:hover {
+.list-row__buttons a:hover,
+.list-row__buttons .script-pdf-menu:hover > button {
   background: #151515;
   color: #fff;
 }

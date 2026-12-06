@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useStore } from "../store";
 import { useToast } from "../components/Toast";
-import { formatTitleWithDobAge } from "../utils/patientAge";
+import { useSession } from "../auth/session";
+import { formatTitleWithAge } from "../utils/patientAge";
 import { collapseDoorNoteArtifacts, dedupeArtifacts } from "../utils/artifacts";
 
 const STORAGE_KEY = "mock-request-statuses";
@@ -128,8 +129,10 @@ const resolveDisplayTitleForVersion = (request, versionKey = "request-draft") =>
   const raw = request?.raw || request || {};
   const selectedFields = resolveVersionFields(request, versionKey);
   const reasonForVisit = resolveVersionReasonForVisit(request, versionKey);
-  const dob = resolveRequestDob(raw, selectedFields);
-  return formatTitleWithDobAge(reasonForVisit || request?.title || "Untitled", dob) || "Untitled";
+  // Age and birthday when set; otherwise an older request's date of birth, wherever it was stored.
+  const storedPatient = selectedFields?.patient || raw?.draft_script?.patient || raw?.patient || {};
+  const patient = { ...storedPatient, date_of_birth: resolveRequestDob(raw, selectedFields) };
+  return formatTitleWithAge(reasonForVisit || request?.title || "Untitled", patient) || "Untitled";
 };
 
 // handles build script from request
@@ -208,11 +211,8 @@ const Requests = () => {
   const [deletingId, setDeletingId] = useState("");
   const [publishVersionMap, setPublishVersionMap] = useState({});
   // handles is admin
-  const isAdmin = (() => {
-    if (typeof window === "undefined") return true;
-    const role = localStorage.getItem("role");
-    return role === "admin" || !role;
-  })();
+  const role = useSession()?.role;
+  const isAdmin = role === "admin" || !role;
 
   useEffect(() => {
     if (typeof refreshRequests === "function") {
@@ -474,7 +474,7 @@ const Requests = () => {
       <section className="w-full space-y-4">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-semibold text-[#b4152b]">Script Requests</h1>
-          <Link to="/dashboard" className="text-sm text-[#981e32] font-semibold hover:underline">Back to Dashboard</Link>
+          <Link to="/dashboard" className="text-sm text-[#981e32] font-semibold underline hover:no-underline">Back to Dashboard</Link>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 text-gray-700">
           Admin access required to manage script requests. Please sign in as admin to continue.
@@ -491,7 +491,7 @@ const Requests = () => {
           <p className="text-sm text-gray-600"></p>
         </div>
         <div className="flex items-center gap-3">
-          <Link to="/dashboard" className="text-sm text-[#981e32] font-semibold hover:underline">Back to Dashboard</Link>
+          <Link to="/dashboard" className="text-sm text-[#981e32] font-semibold underline hover:no-underline">Back to Dashboard</Link>
         </div>
       </div>
 
